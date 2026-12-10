@@ -28,6 +28,11 @@ def main() -> None:
         help="Наименование образовательной программы на казахском.",
     )
     parser.add_argument(
+        "--program-name-en",
+        help="Наименование образовательной программы на английском. "
+        "(опциональный; если не задан, используется русское название)",
+    )
+    parser.add_argument(
         "--xlsx-doc",
         required=True,
         help="Путь до xlsx документа УП",
@@ -41,6 +46,11 @@ def main() -> None:
         "--kz-doc",
         required=True,
         help="Путь до документа ОП на казахском.",
+    )
+    parser.add_argument(
+        "--en-doc",
+        help="Путь до документа ОП на английском (опциональный). "
+        "Если передан, КЭД генерируется на казахском, русском и английском.",
     )
     parser.add_argument(
         "--output-doc",
@@ -63,9 +73,11 @@ def main() -> None:
         program_number=args.program_number,
         program_name=args.program_name,
         program_name_kk=args.program_name_kk,
+        program_name_en=args.program_name_en,
         xlsx_doc=args.xlsx_doc,
         ru_doc=args.ru_doc,
         kz_doc=args.kz_doc,
+        en_doc=args.en_doc,
         output_doc=args.output_doc,
         template_doc=args.template_doc,
         pps_doc=args.pps_doc,

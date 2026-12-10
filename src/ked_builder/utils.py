@@ -53,19 +53,32 @@ def find_table_after_heading(doc: Document, heading_text: str):  # ty: ignore[in
     лишние пробелы, запятые, точки и регистр значения не имеют. Строки
     оглавления (см. _is_toc_entry) не считаются заголовком.
     """
-    heading_found = False
-    for element in doc.element.body:
-        tag = element.tag.split("}")[-1]  # 'p' или 'tbl'
+    return find_table_after_any_heading(doc, [heading_text])
 
-        if tag == "p":
-            text = element.text or ""
-            if text_contains(text, heading_text) and not _is_toc_entry(text):
-                heading_found = True
 
-        elif tag == "tbl" and heading_found:
-            for table in doc.tables:
-                if table._element is element:
-                    return table
+def find_table_after_any_heading(  # ty: ignore[invalid-type-form]
+    doc: Document, headings: list[str]
+):  # ty: ignore[invalid-type-form]
+    """
+    Как find_table_after_heading(), но принимает несколько вариантов
+    заголовка. Используется для документов на английском: точная
+    формулировка заголовка в них заранее неизвестна, поэтому перебирается
+    список возможных вариантов.
+    """
+    for heading_text in headings:
+        heading_found = False
+        for element in doc.element.body:
+            tag = element.tag.split("}")[-1]  # 'p' или 'tbl'
+
+            if tag == "p":
+                text = element.text or ""
+                if text_contains(text, heading_text) and not _is_toc_entry(text):
+                    heading_found = True
+
+            elif tag == "tbl" and heading_found:
+                for table in doc.tables:
+                    if table._element is element:
+                        return table
 
     return None
 

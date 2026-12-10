@@ -5,7 +5,11 @@ import openpyxl
 from docx import Document
 
 from ked_builder.faculty import get_faculty_index
-from ked_builder.utils import find_table_after_heading, normalize_text
+from ked_builder.utils import (
+    find_table_after_any_heading,
+    find_table_after_heading,
+    normalize_text,
+)
 
 
 class Course:
@@ -13,8 +17,10 @@ class Course:
         self,
         name: str | None = None,
         name_kk: str | None = None,
+        name_en: str | None = None,
         code: str | None = None,
         code_kk: str | None = None,
+        code_en: str | None = None,
         credits: float | None = None,
         cycle: str | None = None,
         cycle_kk: str | None = None,
@@ -25,8 +31,10 @@ class Course:
         postrequisites: list[str] | None = None,
         goal: str | None = None,
         goal_kk: str | None = None,
+        goal_en: str | None = None,
         summary: str | None = None,
         summary_kk: str | None = None,
+        summary_en: str | None = None,
         results: list[str] | None = None,
         mentor: str | None = None,
         mentor_kk: str | None = None,
@@ -35,8 +43,10 @@ class Course:
     ):
         self.name = name
         self.name_kk = name_kk
+        self.name_en = name_en
         self.code = code
         self.code_kk = code_kk
+        self.code_en = code_en
         self.credits = credits
         self.cycle = cycle
         self.cycle_kk = cycle_kk
@@ -47,8 +57,10 @@ class Course:
         self.postrequisites = postrequisites
         self.goal = goal
         self.goal_kk = goal_kk
+        self.goal_en = goal_en
         self.summary = summary
         self.summary_kk = summary_kk
+        self.summary_en = summary_en
         self.results = results
         self.mentor = mentor
         self.mentor_kk = mentor_kk
@@ -61,8 +73,10 @@ class Course:
 
     def __repr__(self):
         return (
-            f"Course(name={self.name!r}, name_kk={self.name_kk!r}, code={self.code!r}, "
-            f"code_kk={self.code_kk!r}, credits={self.credits!r}, number={self.number!r}, "
+            f"Course(name={self.name!r}, name_kk={self.name_kk!r}, "
+            f"name_en={self.name_en!r}, code={self.code!r}, "
+            f"code_kk={self.code_kk!r}, code_en={self.code_en!r}, "
+            f"credits={self.credits!r}, number={self.number!r}, "
             f"component={self.component!r}, prerequisites={self.prerequisites!r}, "
             f"postrequisites={self.postrequisites!r})"
         )
@@ -76,6 +90,17 @@ class Course:
 HEADING_COURSES = "Сведения о дисциплинах образовательной программы"
 HEADING_COURSES_KK = "Білім беру бағдарламасының пәндері туралы мәліметтер"
 HEADING_PREREQUISITES = "Карта соответствия пререквизитов и постреквизитов дисциплин"
+
+# Точная формулировка заголовка в английском ОП неизвестна, поэтому
+# перебираем наиболее вероятные варианты.
+HEADINGS_COURSES_EN = [
+    "Information about the disciplines of the educational program",
+    "Information about the disciplines of the educational programme",
+    "Information on the disciplines of the educational program",
+    "Information on the disciplines of the educational programme",
+    "Information about disciplines of the educational program",
+    "Information about disciplines of the educational programme",
+]
 
 
 def _normalize_name(name: str) -> str:
@@ -119,8 +144,8 @@ def _lookup(name: str, exact: dict, normalized: dict, normalized_keys: list[str]
 
 # =====================================================================
 # Учебный план (УП, .xlsx) - основной источник истины: название, код,
-# количество кредитов, цикл и модуль дисциплины на русском и казахском
-# (в файле также есть английский, но он не используется).
+# количество кредитов, цикл и модуль дисциплины на русском, казахском
+# и английском (английский используется при генерации английского КЭД).
 # =====================================================================
 
 # ячейка кода дисциплины (последняя, английская часть) заканчивается
@@ -141,20 +166,21 @@ def _split_trilingual(text: str) -> tuple[str, str, str]:
     return parts[0], parts[1], parts[2]
 
 
-def _split_code(text: str) -> tuple[str, str]:
+def _split_code(text: str) -> tuple[str, str, str]:
     """
     Код дисциплины в учебном плане записан как
     "KZ-приставка/ RU-приставка/ EN-приставка НОМЕР" - например
     "KТ/ IK/ HK 1101". Номер один на все три языка, но физически
     дописан только к последней (английской) части. Возвращает
-    (код на русском, код на казахском).
+    (код на русском, код на казахском, код на английском).
     """
-    kk_prefix, ru_prefix, en_part = _split_trilingual(text)
-    match = _TRAILING_NUMBER.search(en_part)
+    kk_prefix, ru_prefix, en_prefix = _split_trilingual(text)
+    match = _TRAILING_NUMBER.search(en_prefix)
     number = re.sub(r"\s+", "", match.group(1)) if match else ""
     ru_code = f"{ru_prefix} {number}".strip()
     kk_code = f"{kk_prefix} {number}".strip()
-    return ru_code, kk_code
+    en_code = f"{en_prefix} {number}".strip()
+    return ru_code, kk_code, en_code
 
 
 # строка - дисциплина, если код дисциплины заканчивается на число
@@ -168,10 +194,10 @@ _CODE_ROW_PATTERN = re.compile(r"\d\s*(\(\d+\))?\s*$")
 def get_curriculum_courses(xlsx_path: str) -> list[Course]:
     """
     Читает учебный план (.xlsx) и возвращает список дисциплин с уже
-    заполненными name/name_kk/code/code_kk/credits/cycle/cycle_kk/
-    module/module_kk. Остальные поля (goal, summary, results,
-    prerequisites, component, ...) заполняются позже в get_courses() по
-    данным из документов ОП (.docx).
+    заполненными name/name_kk/name_en/code/code_kk/code_en/credits/
+    cycle/cycle_kk/module/module_kk. Остальные поля (goal, summary,
+    results, prerequisites, component, ...) заполняются позже в
+    get_courses() по данным из документов ОП (.docx).
 
     Модуль (столбец B) в файле объединяется по нескольким дисциплинам
     подряд - в openpyxl это выглядит как None у всех строк, кроме первой
@@ -211,15 +237,17 @@ def get_curriculum_courses(xlsx_path: str) -> list[Course]:
 
         cycle_kk, cycle_ru, _ = _split_trilingual(cycle_raw or "")
         module_kk, module_ru, _ = _split_trilingual(last_module_raw or "")
-        name_kk, name_ru, _ = _split_trilingual(name_raw)
-        code_ru, code_kk = _split_code(code_raw)
+        name_kk, name_ru, name_en = _split_trilingual(name_raw)
+        code_ru, code_kk, code_en = _split_code(code_raw)
 
         courses.append(
             Course(
                 name=name_ru,
                 name_kk=name_kk,
+                name_en=name_en,
                 code=code_ru,
                 code_kk=code_kk,
+                code_en=code_en,
                 credits=credits,
                 cycle=cycle_ru,
                 cycle_kk=cycle_kk,
@@ -259,7 +287,9 @@ def _split_goal_summary(text: str) -> tuple[str | None, str | None]:
 
 
 def get_course_details(
-    docx_path: str, heading_text: str, with_results_and_component: bool = False
+    docx_path: str,
+    heading_text: str | list[str],
+    with_results_and_component: bool = False,
 ) -> dict[str, dict]:
     """
     Из таблицы "Сведения о дисциплинах ..." (на любом языке, определяется
@@ -268,11 +298,13 @@ def get_course_details(
     результатов обучения, например ["ON1","ON2"]) и "component" (тип
     компонента дисциплины). Результаты обучения и тип компонента одинаковы
     независимо от языка описания, поэтому их достаточно взять один раз
-    из русского документа.
+    из русского документа. heading_text может быть списком вариантов
+    заголовка - для документов, где точная формулировка заранее неизвестна.
     """
     doc = Document(docx_path)
 
-    table = find_table_after_heading(doc, heading_text)
+    headings = [heading_text] if isinstance(heading_text, str) else heading_text
+    table = find_table_after_any_heading(doc, headings)
     if table is None:
         raise ValueError("Таблица после заголовка не найдена")
 
@@ -419,16 +451,19 @@ def get_courses(
     xlsx_path: str,
     ru_docx_path: str,
     kk_docx_path: str | None = None,
+    en_docx_path: str | None = None,
     pps_xlsx_path: str | None = None,
     program_name: str | None = None,
 ) -> list[Course]:
     """
     Собирает итоговый список дисциплин:
-    - name/name_kk/code/code_kk/credits/cycle/cycle_kk/module/module_kk -
-      из учебного плана (xlsx_path), это основной источник истины;
+    - name/name_kk/name_en/code/code_kk/code_en/credits/cycle/cycle_kk/
+      module/module_kk - из учебного плана (xlsx_path), это основной
+      источник истины;
     - goal/summary/results/component/number/prerequisites/postrequisites -
       из русского документа ОП (ru_docx_path);
     - goal_kk/summary_kk - из казахского документа ОП (kk_docx_path), если передан;
+    - goal_en/summary_en - из английского документа ОП (en_docx_path), если передан;
     - mentor/mentor_kk - из файла ППС (pps_xlsx_path), если передан. Для
       каждой дисциплины преподаватель на русском и на казахском ищется
       отдельно - группа в ППС может вестись на любом из языков, и
@@ -479,6 +514,25 @@ def get_courses(
         }
         normalized_kk_keys = list(normalized_kk_details.keys())
 
+    en_details: dict[str, dict] = {}
+    normalized_en_details: dict[str, dict] = {}
+    normalized_en_keys: list[str] = []
+    if en_docx_path:
+        try:
+            en_details = get_course_details(en_docx_path, HEADINGS_COURSES_EN)
+        except ValueError:
+            # Английский документ необязателен: если в нём не нашлась
+            # таблица дисциплин, оставляем поля None - в КЭД они будут
+            # выделены красным.
+            print(
+                "Внимание: в английском ОП не найдена таблица "
+                '"Сведения о дисциплинах" - английские описания не заполнены.'
+            )
+        normalized_en_details = {
+            _normalize_name(name): entry for name, entry in en_details.items()
+        }
+        normalized_en_keys = list(normalized_en_details.keys())
+
     for course in courses:
         ru_entry = _lookup(
             course.name, ru_details, normalized_ru_details, normalized_ru_keys
@@ -504,6 +558,14 @@ def get_courses(
             if kk_entry:
                 course.goal_kk = kk_entry["goal"]
                 course.summary_kk = kk_entry["summary"]
+
+        if en_docx_path and course.name_en:
+            en_entry = _lookup(
+                course.name_en, en_details, normalized_en_details, normalized_en_keys
+            )
+            if en_entry:
+                course.goal_en = en_entry["goal"]
+                course.summary_en = en_entry["summary"]
 
         if faculty_index is not None:
             course.mentor = faculty_index.find_mentor(course.name)

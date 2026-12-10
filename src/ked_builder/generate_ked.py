@@ -14,6 +14,7 @@ from ked_builder.study_plan import insert_study_plan_tables
 from ked_builder.utils import find_paragraph, replace_placeholders
 
 TEMPLATE_DOC = files("ked_builder").joinpath("templates/ked_template.docx")
+TEMPLATE_DOC_ENG = files("ked_builder").joinpath("templates/ked_template_eng.docx")
 
 # Заголовок, после которого нужно вставить описание элективных дисциплин.
 # Ищем по вхождению подстроки, поэтому регистр и точная пунктуация не важны.
@@ -35,20 +36,27 @@ def format_requirements(
 
     for number in requirements:
         if "0" in number:
-            result.append("Мектеп курсы" if language == "kz" else "Школьный курс")
+            if language == "kz":
+                result.append("Мектеп курсы")
+            elif language == "en":
+                result.append("School course")
+            else:
+                result.append("Школьный курс")
         elif "9" in number:
-            result.append(
-                "Кәсіби қызмет" if language == "kz" else "Профессиональная деятельность"
-            )
+            if language == "kz":
+                result.append("Кәсіби қызмет")
+            elif language == "en":
+                result.append("Professional activity")
+            else:
+                result.append("Профессиональная деятельность")
         elif number in courses_by_number:
-            result.append(
-                (
-                    courses_by_number[number].name_kk
-                    if language == "kz"
-                    else courses_by_number[number].name
-                )
-                or number
-            )
+            course = courses_by_number[number]
+            if language == "kz":
+                result.append(course.name_kk or number)
+            elif language == "en":
+                result.append(course.name_en or number)
+            else:
+                result.append(course.name or number)
         else:
             result.append(number)
 
@@ -139,11 +147,13 @@ def _render_course_block(
     courses_by_number: dict[str, Course],
     results_ru: dict[str, str],
     results_kz: dict[str, str],
+    results_en: dict[str, str] | None = None,
+    include_english: bool = False,
 ) -> Paragraph:
     """
-    Вставляет одну дисциплину в документ (казахский блок, затем русский)
-    и возвращает последний вставленный абзац - новый "якорь" для
-    следующей дисциплины.
+    Вставляет одну дисциплину в документ (казахский блок, затем русский,
+    а при include_english - ещё английский) и возвращает последний
+    вставленный абзац - новый "якорь" для следующей дисциплины.
     """
     # --- казахский блок ---
     code_kk = course.code_kk.split(" ")[0] if course.code_kk else ""
@@ -201,6 +211,47 @@ def _render_course_block(
     anchor = _add_label_paragraph(anchor, "Кафедра:", course.department)
     anchor = _add_blank_paragraph(anchor)
 
+    # --- английский блок ---
+    if include_english:
+        code_en = course.code_en.split(" ")[0] if course.code_en else ""
+        anchor = _add_title_paragraph(
+            anchor, f"{code_en} {course.name_en or ''}".strip()
+        )
+        anchor = _add_blank_paragraph(anchor)
+        anchor = _add_label_paragraph(
+            anchor,
+            "Prerequisites:",
+            format_requirements(course.prerequisites, courses_by_number, "en"),
+            highlight_missing=True,
+        )
+        anchor = _add_label_paragraph(
+            anchor,
+            "Postrequisites:",
+            format_requirements(course.postrequisites, courses_by_number, "en"),
+            highlight_missing=True,
+        )
+        anchor = _add_label_paragraph(
+            anchor, "Course Objective:", course.goal_en, highlight_missing=True
+        )
+        anchor = _add_label_paragraph(
+            anchor, "Course Summary:", course.summary_en, highlight_missing=True
+        )
+        results_en_text = None
+        if course.results is not None and results_en:
+            results_en_text = " ".join(
+                results_en.get(result, result) for result in course.results
+            )
+        anchor = _add_label_paragraph(
+            anchor, "Learning Outcomes:", results_en_text, highlight_missing=True
+        )
+        anchor = _add_label_paragraph(
+            anchor, "Programme Leader:", course.mentor, highlight_missing=True
+        )
+        anchor = _add_label_paragraph(
+            anchor, "Department:", course.department, highlight_missing=True
+        )
+        anchor = _add_blank_paragraph(anchor)
+
     return anchor
 
 
@@ -215,6 +266,8 @@ def build_ked(
     output_doc: str,
     template_doc: str | None = None,
     pps_doc: str | None = None,
+    en_doc: str | None = None,
+    program_name_en: str | None = None,
 ) -> None:
     """
     :param year: год набора - подставляется вместо [YEAR], а [END_YEAR]/[YEAR_END]
@@ -234,18 +287,30 @@ def build_ked(
                  заполнить вручную. Красным выделяется и None для отдельных
                  дисциплин, для которых преподаватель не нашёлся в файле ППС -
                  это нормальная ситуация, а не ошибка.
+    :param en_doc: (опционально) путь до английской ОП. Если передан, КЭД
+                 генерируется по английскому шаблону с трилингвальными
+                 таблицами и английским блоком для каждой дисциплины.
+    :param program_name_en: название программы на английском - вместо
+                 [PROGRAM_NAME_EN].
     """
 
+    include_english = en_doc is not None
     if template_doc is None:
-        template_doc = str(TEMPLATE_DOC)
+        template_doc = str(TEMPLATE_DOC_ENG if include_english else TEMPLATE_DOC)
 
     year_end = year + 4
 
     courses = get_courses(
-        xlsx_doc, ru_doc, kz_doc, pps_xlsx_path=pps_doc, program_name=program_name
+        xlsx_doc,
+        ru_doc,
+        kz_doc,
+        pps_xlsx_path=pps_doc,
+        program_name=program_name,
+        en_docx_path=en_doc,
     )
     results_ru = get_results(ru_doc)
     results_kz = get_results(kz_doc, "kz")
+    results_en = get_results(en_doc, "en") if en_doc else {}
 
     courses_by_number = {c.number: c for c in courses if c.number is not None}
     # в каталог элективных дисциплин попадают только дисциплины
@@ -268,6 +333,17 @@ def build_ked(
         for name in missing_mentor:
             print(f"  - {name}")
 
+    if include_english:
+        missing_en = [
+            c.name
+            for c in electives
+            if not c.name_en or not c.goal_en or not c.summary_en
+        ]
+        if missing_en:
+            print("Внимание: не найдено английское название/описание для дисциплин:")
+            for name in missing_en:
+                print(f"  - {name}")
+
     doc = Document(template_doc)
 
     replace_placeholders(
@@ -279,11 +355,12 @@ def build_ked(
             "[PROGRAM_NUMBER]": program_number,
             "[PROGRAM_NAME_KK]": program_name_kk,
             "[PROGRAM_NAME]": program_name,
+            "[PROGRAM_NAME_EN]": program_name_en or program_name,
         },
     )
 
-    insert_study_plan_tables(doc, xlsx_doc)
-    fill_professional_activity_table(doc, ru_doc, kz_doc)
+    insert_study_plan_tables(doc, xlsx_doc, include_english=include_english)
+    fill_professional_activity_table(doc, ru_doc, kz_doc, en_docx_path=en_doc)
 
     heading_paragraph = find_paragraph(doc, HEADING_ELECTIVES)
     if heading_paragraph is None:
@@ -292,7 +369,13 @@ def build_ked(
     anchor = heading_paragraph
     for course in electives:
         anchor = _render_course_block(
-            anchor, course, courses_by_number, results_ru, results_kz
+            anchor,
+            course,
+            courses_by_number,
+            results_ru,
+            results_kz,
+            results_en=results_en,
+            include_english=include_english,
         )
 
     doc.save(output_doc)
