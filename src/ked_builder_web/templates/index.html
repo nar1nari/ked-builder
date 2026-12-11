@@ -52,6 +52,24 @@
   }
   .field { margin-bottom: 10px; }
   .field.full { grid-column: 1 / -1; }
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .toggle input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
   label {
     display: block;
     font-size: 13px;
@@ -174,6 +192,16 @@
           <label for="program_name_kk">Название программы (қаз.)</label>
           <input type="text" id="program_name_kk" name="program_name_kk" required>
         </div>
+        <div class="field full">
+          <label class="toggle">
+            <input type="checkbox" id="include_english" name="include_english" value="true">
+            <span>Добавить английский язык</span>
+          </label>
+        </div>
+        <div class="field full" id="english-name-field" hidden>
+          <label for="program_name_en">Название программы (англ.)</label>
+          <input type="text" id="program_name_en" name="program_name_en">
+        </div>
       </div>
 
       <div class="section-title">Файлы</div>
@@ -188,6 +216,13 @@
         <div class="file-drop" data-target="kz_doc"><span class="text">Выберите файл (.docx)</span>
           <input type="file" id="kz_doc" name="kz_doc" accept=".docx" required>
         </div>
+      </div>
+      <div class="field full" id="english-file-field" hidden>
+        <label for="en_doc">Документ на английском</label>
+        <div class="file-drop" data-target="en_doc"><span class="text">Выберите файл (.docx)</span>
+          <input type="file" id="en_doc" name="en_doc" accept=".docx">
+        </div>
+        <div class="hint">Если свой шаблон не загружен, для английской версии используется встроенный английский шаблон</div>
       </div>
       <div class="field full">
         <label for="xlsx_doc">Учебный план (Excel)</label>
@@ -241,6 +276,30 @@ const planInput = document.getElementById('xlsx_doc');
 const planHint = document.getElementById('plan-hint');
 const autoFields = ['year', 'program_number', 'program_name', 'program_name_kk'];
 
+const englishToggle = document.getElementById('include_english');
+const englishNameField = document.getElementById('english-name-field');
+const englishFileField = document.getElementById('english-file-field');
+const programNameEnInput = document.getElementById('program_name_en');
+const enDocInput = document.getElementById('en_doc');
+
+function syncEnglishFields() {
+  const enabled = englishToggle.checked;
+  englishNameField.hidden = !enabled;
+  englishFileField.hidden = !enabled;
+  programNameEnInput.disabled = !enabled;
+  enDocInput.disabled = !enabled;
+  programNameEnInput.required = enabled;
+  enDocInput.required = enabled;
+  if (!enabled) {
+    programNameEnInput.value = '';
+    enDocInput.value = '';
+    enDocInput.dispatchEvent(new Event('change'));
+  }
+}
+
+englishToggle.addEventListener('change', syncEnglishFields);
+syncEnglishFields();
+
 planInput.addEventListener('change', async () => {
   planHint.className = 'hint';
   planHint.textContent = '';
@@ -284,6 +343,11 @@ form.addEventListener('submit', async (e) => {
   const ppsInput = document.getElementById('pps_doc');
   if (!ppsInput.files.length) {
     formData.delete('pps_doc');
+  }
+  if (!englishToggle.checked) {
+    formData.delete('en_doc');
+    formData.delete('program_name_en');
+    formData.delete('include_english');
   }
 
   try {

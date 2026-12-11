@@ -45,12 +45,35 @@ async def generate(
     program_number: str = Form(...),
     program_name: str = Form(...),
     program_name_kk: str = Form(...),
+    include_english: bool = Form(False),
+    program_name_en: str | None = Form(None),
     ru_doc: UploadFile = File(...),
     kz_doc: UploadFile = File(...),
     xlsx_doc: UploadFile = File(...),
+    en_doc: UploadFile | None = File(None),
     pps_doc: UploadFile | None = File(None),
     template_doc: UploadFile | None = File(None),
 ):
+    if include_english:
+        if en_doc is None or not en_doc.filename:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "detail": (
+                        "Выберите документ образовательной программы на английском."
+                    )
+                },
+            )
+        if not program_name_en or not program_name_en.strip():
+            return JSONResponse(
+                status_code=400,
+                content={"detail": "Укажите название программы на английском."},
+            )
+        program_name_en = program_name_en.strip()
+    else:
+        en_doc = None
+        program_name_en = None
+
     session_dir = UPLOAD_ROOT / uuid.uuid4().hex
     session_dir.mkdir(parents=True)
 
@@ -58,6 +81,9 @@ async def generate(
         ru_path = _save_upload(ru_doc, session_dir)
         kz_path = _save_upload(kz_doc, session_dir)
         xlsx_path = _save_upload(xlsx_doc, session_dir)
+        en_path = (
+            _save_upload(en_doc, session_dir) if en_doc is not None else None
+        )
         pps_path = (
             _save_upload(pps_doc, session_dir)
             if pps_doc is not None and pps_doc.filename
@@ -79,6 +105,8 @@ async def generate(
             xlsx_doc=xlsx_path,
             ru_doc=ru_path,
             kz_doc=kz_path,
+            en_doc=en_path,
+            program_name_en=program_name_en,
             output_doc=str(output_path),
             template_doc=template_path,
             pps_doc=pps_path,
